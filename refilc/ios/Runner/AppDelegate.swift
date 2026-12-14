@@ -1,3 +1,4 @@
+import UserNotifications
 import UIKit
 import background_fetch
 import ActivityKit
@@ -13,6 +14,7 @@ import Security
         _ application: UIApplication,
         didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
     ) -> Bool {
+        UNUserNotificationCenter.current().delegate = self
         GeneratedPluginRegistrant.register(with: self)
         guard let controller = window?.rootViewController as? FlutterViewController else {
             fatalError("rootViewController is not type FlutterViewController")
