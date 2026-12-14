@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="hu"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'none'">
+<title>Firka · Asztali napló</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f2f5fa;color:#192947;font:15px system-ui}
+main{display:grid;grid-template-columns:218px 1fr;height:100dvh}aside{background:#12233e;color:white;padding:32px 18px;display:flex;flex-direction:column}
+strong{font-size:26px;letter-spacing:-1px;margin:0 12px 40px}strong:before{content:'F';background:#83f1cc;color:#10243e;display:inline-block;text-align:center;width:34px;border-radius:11px;margin-right:10px;transform:rotate(-7deg)}
+button,input{font:inherit;border:0;border-radius:11px;padding:13px 15px;cursor:pointer;background:white;color:inherit}
+input{cursor:text;border:1px solid #dbe1ec;min-width:0}button:hover{background:#e8eef9;color:#14264b}
+nav button{display:block;width:100%;text-align:left;background:none;color:#bfcee2;margin:5px 0;font-weight:550}
+nav button.active{background:#83f1cc;color:#12233e}aside small{margin-top:auto;color:#bed0e5;padding:12px}
+section{padding:36px 4vw;display:flex;flex-direction:column;min-height:0;min-width:0}
+header{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin-bottom:24px}
+h1{font-size:30px;letter-spacing:-1px;margin:0 auto 0 0}h2{font-size:26px;letter-spacing:-.7px;margin:16px 0 10px}
+#panes{display:grid;grid-template-columns:minmax(245px,38%) 1fr;min-height:0;flex:1;background:white;border-radius:20px;box-shadow:0 6px 30px #21386809;overflow:hidden}
+#items,article{overflow:auto;overflow-wrap:anywhere;padding:14px}#items{border-right:1px solid #e6ebf4}
+article{padding:36px;line-height:1.75}article p{white-space:pre-wrap;border-top:1px solid #e6ebf4;padding-top:24px}
+small{font-size:13px;color:#62718a}#items button{width:100%;text-align:left;display:grid;gap:6px;margin-bottom:4px;padding:17px}
+#items button.active{background:#e3f6f1;box-shadow:inset 3px 0 #139479}b{color:#137762}
+dialog{border:none;border-radius:20px;padding:32px;color:inherit;max-width:min(420px,95vw)}dialog::backdrop{background:#11223feb}
+form{display:grid;gap:16px}form button{background:#83f1cc}#error{color:#ad3340}
+@media(max-width:850px){main{grid-template-columns:1fr;grid-template-rows:auto 1fr}aside{padding:10px}nav{display:flex;overflow:auto}nav button{white-space:nowrap}strong{display:none}aside small{padding:2px 12px}section{padding:15px}header{margin-bottom:10px;gap:6px}h1{font-size:22px}#panes{grid-template-columns:1fr;grid-template-rows:40% 60%}article{padding:18px;border-top:1px solid #ddd}input{width:100%}}
+</style>
+<main><aside><strong>Firka</strong><nav></nav><small id="mode"></small></aside>
+<section><header><h1></h1><input type="search" placeholder="Keresés a listában" aria-label="Keresés"><button id="refresh">Frissítés</button><button id="lock">Bezárás</button></header>
+<div id="panes"><div id="items"></div><article aria-live="polite"></article></div></section></main>
+<dialog><form><h2>Firka · USB</h2>Írd be a telefon Asztali nézet ablakában látható PIN-kódot.
+<input required pattern="[0-9]{8}" type="password" inputmode="numeric" autocomplete="off" aria-label="PIN" maxlength="8"><button>Kapcsolódás</button><span id="error" role="alert"></span></form></dialog>
+<script>
+const snapshot=/*SNAPSHOT*/"", $=s=>document.querySelector(s)
+const sections=['Üzenetek','Órarend','Jegyek','Házi feladat','Dolgozatok','Hiányzások']
+let data=[], current=sections[0], pin='',selected='',busy=false,version=0
+function el(parent,tag,text){
+ const node=document.createElement(tag);node.textContent=text;parent.append(node);return node
+}
+function plain(text){
+ return text.replace(/<br\s*\/?>|<\/p>/gi,'\n').replace(/<[^>]+>/g,'').replaceAll('&nbsp;',' ').replaceAll('&lt;','<').replaceAll('&gt;','>').replaceAll('&amp;','&').trim()
+}
+const date=s=>new Date(s).toLocaleString('hu-HU',{dateStyle:'medium',timeStyle:'short'})
+function render(){
+ $('h1').textContent=current
+ for(const button of $('nav').children)button.classList.toggle('active',button.textContent===current)
+ const key=$('input').value.trim().toLocaleLowerCase('hu')
+ const rows=data.filter(r=>r[0]===current&&r.slice(1).join(' ').toLocaleLowerCase('hu').includes(key))
+ const forward=['Órarend','Házi feladat','Dolgozatok'].includes(current)
+ rows.sort((a,b)=>a[1].localeCompare(b[1])*(forward?1:-1))
+ const list=$('#items'),article=$('article'),scroll=list.scrollTop
+ list.replaceChildren();article.replaceChildren()
+ if(!rows.length){el(list,'p',key?'Nincs találat.':'Nincs mentett adat.');return}
+ let first=rows.find(r=>JSON.stringify(r)===selected)
+ if(!first&&forward)first=rows.find(r=>new Date(r[1])>=new Date().setHours(0,0,0,0))||rows.at(-1)
+ first??=rows[0]
+ for(const row of rows){
+   const [,time,title,meta,body]=row,button=el(list,'button','')
+   el(button,'small',date(time));el(button,'b',title||'Névtelen');el(button,'span',meta)
+   button.onclick=()=>{
+     list.querySelector('.active')?.classList.remove('active');button.classList.add('active')
+     selected=JSON.stringify(row);article.replaceChildren();article.scrollTop=0
+     el(article,'small',date(time));el(article,'h2',title||'Névtelen');el(article,'b',meta)
+     el(article,'p',plain(body)||'Nincs további részlet.')
+   }
+   if(row===first)button.click()
+ }
+ list.scrollTop=scroll
+ const active=list.querySelector('.active')
+ if(active.offsetTop<list.offsetTop+scroll||active.offsetTop>list.offsetTop+scroll+list.clientHeight)active.scrollIntoView({block:'nearest'})
+}
+for(const name of sections)el($('nav'),'button',name).onclick=()=>{current=name;selected='';$('input').value='';render()}
+$('input').oninput=render
+const dialog=$('dialog')
+dialog.oncancel=e=>e.preventDefault()
+function lock(){
+ version++;pin='';selected='';data=[];$('input').value='';$('#mode').textContent='';render()
+ if(snapshot||location.protocol==='file:'){document.body.replaceChildren('A nézet bezárva. A fájl továbbra is tartalmazza az adatokat.');return}
+ dialog.showModal()
+}
+async function refresh(){
+ if(busy||!pin)return
+ busy=true;const v=version
+ try{
+  const res=await fetch('/data',{headers:{'X-Firka-Pin':pin},signal:AbortSignal.timeout(10000)})
+  if(!res.ok)throw Error()
+  const rows=await res.json()
+  if(version!==v)return
+  if(JSON.stringify(data)!==JSON.stringify(rows)||dialog.open){data=rows;render()}
+  $('#mode').textContent='USB · '+new Date().toLocaleTimeString('hu-HU')
+  $('#error').textContent='';dialog.close()
+ }catch{
+  if(version===v){lock();$('#error').textContent='Ellenőrizd a PIN-t és az USB-kapcsolatot. Öt hibás próbálkozás után indíts új munkamenetet.'}
+ }finally{busy=false}
+}
+$('form').onsubmit=e=>{e.preventDefault();pin=$('form input').value;$('form input').value='';refresh()}
+$('#refresh').onclick=refresh;$('#lock').onclick=lock
+if(snapshot||location.protocol==='file:'){
+ $('#refresh').hidden=true
+ data=snapshot?JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(snapshot),c=>c.charCodeAt(0)))):[
+ ['Üzenetek','2026-12-14T09:10','Hálózatok gyakorlat','Kovács Anna','A szerdai órára hozzátok magatokkal a Packet Tracer feladatot.\n\nA 204-es teremben találkozunk.'],
+ ['Üzenetek','2026-12-11T13:20','Téli koncert','Iskolai diákönkormányzat','A hangpróba 15 órakor kezdődik.'],
+ ['Jegyek','2026-12-11T10:00','Matematika','5','Függvények'],
+ ['Órarend','2026-12-14T08:00','Angol nyelv','103','Szövegértés'],
+ ['Házi feladat','2026-12-15T08:00','Informatika','Kovács Anna','VLAN konfiguráció'],
+ ['Dolgozatok','2026-12-16T08:00','Matematika','Témazáró','Vektorok'],
+ ['Hiányzások','2026-12-07T08:00','Testnevelés','Igazolt','']]
+ $('#mode').textContent=snapshot?'Offline mentés':'Bemutató · mintaadatok';render()
+}else{lock();setInterval(refresh,30000)}
+</script></html>
