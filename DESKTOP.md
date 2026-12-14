@@ -13,7 +13,7 @@ Válaszd az Offline HTML mentése opciót és vidd át a fájlt a saját gépedr
 1. Csatlakoztasd a saját gépedhez a feloldott telefont. Válaszd az USB-kapcsolatot. Hagyd az appot előtérben.
 2. iPhone esetén a libusbmuxd iproxy segédprogramjával futtasd az `iproxy 8765:8765` parancsot. Régebbi kiadásoknál `iproxy 8765 8765` lehet a szintaxis. Androidon engedélyezett USB-hibakeresés mellett használd az `adb forward tcp:8765 tcp:8765` parancsot.
 3. Nyisd meg a http://127.0.0.1:8765 címet és írd be a telefonon látható nyolc számjegyet. Öt hibás próbálkozás után indíts új kapcsolatot.
-4. A böngésző 30 másodpercenként újraolvassa a telefon helyi adatait. A levelek listája a telefon Üzenetek oldalán kétpercenként frissül. A többi nézet a mobilapp legutóbbi szinkronját mutatja.
+4. A böngésző a telefonon keresztül kétpercenként és kézi frissítéskor új adatokat kér a KRÉTA-tól. A telefon nélküli mód feltételeit a [desktop útmutató](desktop/README.md) írja le.
 5. A böngészőben nyomj Bezárást, a telefonon Leállítást. Állítsd le az iproxyt vagy futtasd az `adb forward --remove tcp:8765` parancsot.
 
 ## Telefonos ellenőrzés
