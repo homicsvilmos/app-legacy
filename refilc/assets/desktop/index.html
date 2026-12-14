@@ -78,18 +78,20 @@ function lock(){
 }
 async function refresh(){
  if(busy||!pin)return
- busy=true;const v=version
+ busy=true;const v=version;$('#refresh').disabled=true;$('#refresh').textContent='Frissítés…'
  try{
-  const res=await fetch('/data',{headers:{'X-Firka-Pin':pin},signal:AbortSignal.timeout(10000)})
-  if(!res.ok)throw Error()
-  const rows=await res.json()
+  const res=await fetch('/data',{headers:{'X-Firka-Pin':pin},signal:AbortSignal.timeout(60000)})
+  if(res.status===401){location.replace('/');return}
+  if(res.status===403)throw Error()
+  if(!res.ok){(dialog.open?$('#error'):$('#mode')).textContent='A KRÉTA nem elérhető. Próbáld újra.';return}
+  const result=await res.json(),rows=result.rows??result
   if(version!==v)return
   if(JSON.stringify(data)!==JSON.stringify(rows)||dialog.open){data=rows;render()}
-  $('#mode').textContent='USB · '+new Date().toLocaleTimeString('hu-HU')
+  $('#mode').textContent=result.demo?'Bemutató':result.errors?.length?'Nem frissült: '+result.errors.join(', '):'KRÉTA · '+new Date(result.time||Date.now()).toLocaleTimeString('hu-HU')
   $('#error').textContent='';dialog.close()
  }catch{
   if(version===v){lock();$('#error').textContent='Ellenőrizd a PIN-t és az USB-kapcsolatot. Öt hibás próbálkozás után indíts új munkamenetet.'}
- }finally{busy=false}
+ }finally{busy=false;$('#refresh').disabled=false;$('#refresh').textContent='Frissítés'}
 }
 $('form').onsubmit=e=>{e.preventDefault();pin=$('form input').value;$('form input').value='';refresh()}
 $('#refresh').onclick=refresh;$('#lock').onclick=lock
@@ -104,5 +106,5 @@ if(snapshot||location.protocol==='file:'){
  ['Dolgozatok','2026-12-16T08:00','Matematika','Témazáró','Vektorok'],
  ['Hiányzások','2026-12-07T08:00','Testnevelés','Igazolt','']]
  $('#mode').textContent=snapshot?'Offline mentés':'Bemutató · mintaadatok';render()
-}else{lock();setInterval(refresh,30000)}
+}else{lock();setInterval(refresh,120000)}
 </script></html>
