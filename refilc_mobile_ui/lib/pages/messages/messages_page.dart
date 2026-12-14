@@ -1,3 +1,5 @@
+import 'dart:async';
+import 'desktop.dart';
 import 'dart:math';
 
 import 'package:google_fonts/google_fonts.dart';
@@ -30,7 +32,40 @@ class MessagesPage extends StatefulWidget {
 }
 
 class MessagesPageState extends State<MessagesPage>
-    with TickerProviderStateMixin {
+    with TickerProviderStateMixin, WidgetsBindingObserver {
+  Timer? _timer;
+  Future<void> _refresh({bool manual = false}) async {
+    if (!mounted ||
+        WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed)
+      return;
+    try {
+      final provider = context.read<MessageProvider>();
+      if (manual) {
+        await provider.fetchAll();
+      } else {
+        await provider.fetch();
+      }
+    } catch (_) {
+      if (manual && mounted)
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+            content:
+                Text('Nem sikerült minden mappát frissíteni. Próbáld újra.')));
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) _refresh();
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    WidgetsBinding.instance.removeObserver(this);
+    tabController.dispose();
+    super.dispose();
+  }
+
   final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
 
   late UserProvider user;
@@ -42,6 +77,9 @@ class MessagesPageState extends State<MessagesPage>
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _refresh());
+    _timer = Timer.periodic(const Duration(minutes: 2), (_) => _refresh());
 
     tabController = TabController(length: 4, vsync: this);
   }
@@ -70,6 +108,11 @@ class MessagesPageState extends State<MessagesPage>
               centerTitle: false,
               surfaceTintColor: Theme.of(context).scaffoldBackgroundColor,
               actions: [
+                IconButton(
+                    tooltip: 'Asztali nézet',
+                    icon: const Icon(Icons.desktop_windows_outlined),
+                    onPressed: () => openDesktop(context)),
+
                 Padding(
                   padding: const EdgeInsets.symmetric(
                       horizontal: 8.0, vertical: 5.0),
@@ -164,7 +207,8 @@ class MessagesPageState extends State<MessagesPage>
             ),
           ],
           body: TabBarView(
-              physics: const BouncingScrollPhysics(),
+              physics: const BouncingScrollPhysics(
+                  parent: AlwaysScrollableScrollPhysics()),
               controller: tabController,
               children: List.generate(
                   4, (index) => filterViewBuilder(context, index))),
@@ -229,16 +273,11 @@ class MessagesPageState extends State<MessagesPage>
       padding: const EdgeInsets.only(top: 12.0),
       child: RefreshIndicator(
         color: Theme.of(context).colorScheme.secondary,
-        onRefresh: () {
-          return Future.wait([
-            messageProvider.fetch(type: MessageType.inbox),
-            messageProvider.fetch(type: MessageType.sent),
-            messageProvider.fetch(type: MessageType.trash),
-          ]);
-        },
+        onRefresh: () => _refresh(manual: true),
         child: ListView.builder(
           padding: EdgeInsets.zero,
-          physics: const BouncingScrollPhysics(),
+          physics: const BouncingScrollPhysics(
+              parent: AlwaysScrollableScrollPhysics()),
           itemBuilder: (context, index) => filterWidgets.isNotEmpty
               ? Padding(
                   padding: const EdgeInsets.symmetric(
