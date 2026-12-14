@@ -1,3 +1,11 @@
+import 'package:refilc_kreta_api/client/client.dart';
+import 'package:refilc_kreta_api/models/week.dart';
+import 'package:refilc_kreta_api/providers/message_provider.dart';
+import 'package:refilc_kreta_api/providers/grade_provider.dart';
+import 'package:refilc_kreta_api/providers/exam_provider.dart';
+import 'package:refilc_kreta_api/providers/homework_provider.dart';
+import 'package:refilc_kreta_api/providers/absence_provider.dart';
+import 'package:refilc_kreta_api/providers/timetable_provider.dart';
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -112,7 +120,55 @@ Future<void> openDesktop(BuildContext context) async {
       ], sharePositionOrigin: origin);
       return;
     }
-    final session = await DesktopServer.start(html, data);
+    if (!context.mounted || users.id != id) return;
+    final client = context.read<KretaClient>();
+    final jobs = <String, Future<void> Function()>{
+      'Üzenetek': () => context.read<MessageProvider>().fetch(),
+      'Jegyek': () => context.read<GradeProvider>().fetch(),
+      'Órarend': () =>
+          context.read<TimetableProvider>().fetch(week: Week.current()),
+      'Dolgozatok': () => context.read<ExamProvider>().fetch(),
+      'Házi feladat': () => context
+          .read<HomeworkProvider>()
+          .fetch(from: DateTime.now().subtract(const Duration(days: 30))),
+      'Hiányzások': () => context.read<AbsenceProvider>().fetch(),
+    };
+    DateTime? last;
+    Future<String>? pending;
+    final errors = <String>[];
+    Future<String> update() async {
+      if (!context.mounted || users.id != id || users.isDemo)
+        throw StateError('Unavailable');
+      errors.clear();
+      if (await client.refreshLogin() != 'success' ||
+          !context.mounted ||
+          users.id != id) throw StateError('Login');
+      await Future.wait(jobs.entries.map((entry) async {
+        try {
+          await entry.value();
+        } catch (_) {
+          errors.add(entry.key);
+        }
+      }));
+      last = DateTime.now();
+      return data();
+    }
+
+    Future<String> liveData() async {
+      if (!context.mounted || users.id != id)
+        throw StateError('Account changed');
+      if (users.isDemo) return '{"demo":true,"rows":${await data()}}';
+      final recent = last != null &&
+          DateTime.now().difference(last!) < const Duration(seconds: 15);
+      final rows = recent
+          ? await data()
+          : await (pending ??= update().whenComplete(() {
+              pending = null;
+            }));
+      return '{"rows":$rows,"errors":${jsonEncode(errors)},"time":${jsonEncode(last?.toIso8601String())}}';
+    }
+
+    final session = await DesktopServer.start(html, liveData);
     server = session;
     if (!context.mounted) return;
     await showDialog<void>(
