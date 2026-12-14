@@ -23,7 +23,7 @@ import 'package:flutter_svg/flutter_svg.dart';
 import 'package:refilc/api/providers/user_provider.dart';
 import 'package:refilc/api/providers/database_provider.dart';
 import 'package:refilc/database/init.dart';
-// import 'package:refilc/helpers/notification_helper.dart';
+import 'helpers/inbox_notifications.dart';
 import 'package:refilc/models/settings.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -127,9 +127,11 @@ class Startup {
     late FlutterLocalNotificationsPlugin flutterLocalNotificationsPlugin;
     // Notifications setup
     if (!kIsWeb) {
-      initPlatformState();
-      initAdditionalBackgroundFetch();
       flutterLocalNotificationsPlugin = FlutterLocalNotificationsPlugin();
+      if (Platform.isIOS || Platform.isAndroid) {
+        await flutterLocalNotificationsPlugin.initialize(inboxSettings);
+        initPlatformState();
+      }
     }
 
     // Get permission to show notifications
@@ -145,7 +147,7 @@ class Startup {
           .resolvePlatformSpecificImplementation<
               IOSFlutterLocalNotificationsPlugin>()
           ?.requestPermissions(
-            alert: false,
+            alert: true,
             badge: true,
             sound: true,
           );
@@ -160,34 +162,6 @@ class Startup {
           );
     } else if (Platform.isLinux) {
       // no permissions are needed on linux
-    }
-
-    // Platform specific settings
-    if (!kIsWeb) {
-      // const DarwinInitializationSettings initializationSettingsDarwin =
-      //     DarwinInitializationSettings(
-      //   requestSoundPermission: true,
-      //   requestBadgePermission: true,
-      //   requestAlertPermission: false,
-      // );
-      // const AndroidInitializationSettings initializationSettingsAndroid =
-      //     AndroidInitializationSettings('ic_notification');
-      // const LinuxInitializationSettings initializationSettingsLinux =
-      //     LinuxInitializationSettings(defaultActionName: 'Open notification');
-      // const InitializationSettings initializationSettings =
-      //     InitializationSettings(
-      //   android: initializationSettingsAndroid,
-      //   iOS: initializationSettingsDarwin,
-      //   macOS: initializationSettingsDarwin,
-      //   linux: initializationSettingsLinux,
-      // );
-
-      // Initialize notifications
-      // await flutterLocalNotificationsPlugin.initialize(
-      //   initializationSettings,
-      //   onDidReceiveNotificationResponse:
-      //       NotificationsHelper().onDidReceiveNotificationResponse,
-      // );
     }
   }
 }
@@ -226,7 +200,7 @@ Widget errorBuilder(FlutterErrorDetails details) {
       }
     });
 
-    return  Container();
+    return Container();
   });
 }
 
@@ -247,13 +221,7 @@ Future<void> initPlatformState() async {
     if (kDebugMode) {
       print("[BackgroundFetch] Event received $taskId");
     }
-    if (taskId == "com.transistorsoft.firkaliveactivity") {
-      if (!Platform.isIOS) return;
-      LiveActivityHelper().backgroundJob();
-    } else {
-      // NotificationsHelper().backgroundJob();
-    }
-    BackgroundFetch.finish(taskId);
+    await runBackgroundTask(taskId);
   }, (String taskId) async {
     // <-- Task timeout handler.
     if (kDebugMode) {
@@ -264,69 +232,7 @@ Future<void> initPlatformState() async {
   if (kDebugMode) {
     print('[BackgroundFetch] configure success: $status');
   }
-  BackgroundFetch.scheduleTask(TaskConfig(
-      taskId: "com.transistorsoft.firkanotification",
-      delay: 900000, // 15 minutes
-      periodic: true,
-      forceAlarmManager: true,
-      stopOnTerminate: false,
-      enableHeadless: true));
-}
-
-@pragma('vm:entry-point')
-void backgroundHeadlessTask(HeadlessTask task) {
-  String taskId = task.taskId;
-  bool isTimeout = task.timeout;
-  if (isTimeout) {
-    if (kDebugMode) {
-      print("[BackgroundFetch] Headless task timed-out: $taskId");
-    }
-    BackgroundFetch.finish(taskId);
-    return;
-  }
-  if (kDebugMode) {
-    print('[BackgroundFetch] Headless event received.');
-  }
-  if (taskId == "com.transistorsoft.firkaliveactivity") {
-    if (!Platform.isIOS) return;
-    LiveActivityHelper().backgroundJob();
-  } else {
-    // NotificationsHelper().backgroundJob();
-  }
-  BackgroundFetch.finish(task.taskId);
-}
-
-Future<void> initAdditionalBackgroundFetch() async {
-  int status = await BackgroundFetch.configure(
-      BackgroundFetchConfig(
-          minimumFetchInterval: 1, // 1 minute
-          stopOnTerminate: false,
-          enableHeadless: true,
-          requiresBatteryNotLow: false,
-          requiresCharging: false,
-          requiresStorageNotLow: false,
-          requiresDeviceIdle: false,
-          requiredNetworkType: NetworkType.ANY,
-          startOnBoot: true), (String taskId) async {
-    // <-- Event handler
-
-    if (kDebugMode) {
-      print("[BackgroundFetch] Event received $taskId");
-    }
-    LiveActivityHelper liveActivityHelper = LiveActivityHelper();
-    liveActivityHelper.backgroundJob();
-
-    BackgroundFetch.finish(taskId);
-  }, (String taskId) async {
-    // <-- Task timeout handler.
-    if (kDebugMode) {
-      print("[BackgroundFetch] TASK TIMEOUT taskId: $taskId");
-    }
-    BackgroundFetch.finish(taskId);
-  });
-  if (kDebugMode) {
-    print('[BackgroundFetch] configure success: $status');
-  }
+  if (!Platform.isIOS) return;
   BackgroundFetch.scheduleTask(TaskConfig(
       taskId: "com.transistorsoft.firkaliveactivity",
       delay: 300000, // 5 minute
@@ -334,4 +240,27 @@ Future<void> initAdditionalBackgroundFetch() async {
       forceAlarmManager: true,
       stopOnTerminate: false,
       enableHeadless: true));
+}
+
+@pragma('vm:entry-point')
+Future<void> backgroundHeadlessTask(HeadlessTask task) async {
+  if (task.timeout) {
+    BackgroundFetch.finish(task.taskId);
+    return;
+  }
+  await runBackgroundTask(task.taskId);
+}
+
+Future<void> runBackgroundTask(String taskId) async {
+  try {
+    if (taskId == 'com.transistorsoft.firkaliveactivity') {
+      if (Platform.isIOS) await LiveActivityHelper().backgroundJob();
+    } else {
+      await checkInbox().timeout(const Duration(seconds: 22));
+    }
+  } catch (_) {
+    if (kDebugMode) debugPrint('Background sync failed');
+  } finally {
+    BackgroundFetch.finish(taskId);
+  }
 }
