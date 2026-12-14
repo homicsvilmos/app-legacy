@@ -1,6 +1,14 @@
 import 'recipient.dart';
 import 'attachment.dart';
 
+T? _parseOptional<T>(Map data, T Function(Map) parse) {
+  try {
+    return parse(data);
+  } on TypeError {
+    return null;
+  }
+}
+
 class Message {
   Map? json;
   int id;
@@ -47,8 +55,11 @@ class Message {
     Map message = json["uzenet"];
 
     MessageType? type = forceType;
+    if (type == null && json['localFolder'] is String) {
+      type = MessageType.values.asNameMap()[json['localFolder']];
+    }
     if (type == null) {
-      switch (json["tipus"]["kod"]) {
+      switch (json["tipus"]?["kod"]) {
         case "BEERKEZETT":
           type = MessageType.inbox;
           break;
@@ -64,24 +75,28 @@ class Message {
     }
 
     return Message(
-      id: json["azonosito"],
-      messageId: message["azonosito"],
+      id: int.parse(json["azonosito"].toString()),
+      messageId: int.parse(message["azonosito"].toString()),
       seen: json["isElolvasva"] ?? false,
       deleted: json["isToroltElem"] ?? false,
       date: message["kuldesDatum"] != null
-          ? DateTime.parse(message["kuldesDatum"]).toLocal()
+          ? DateTime.tryParse(message["kuldesDatum"].toString())?.toLocal() ??
+              DateTime(0)
           : DateTime(0),
       author: (message["feladoNev"] ?? "").trim(),
-      content: message["szoveg"].replaceAll("\r", "") ?? "",
+      content: (message["szoveg"] ?? "").toString().replaceAll("\r", ""),
       subject: message["targy"] ?? "",
       type: type,
-      recipients: (message["cimzettLista"] as List)
-          .cast<Map>()
-          .map((Map recipient) => Recipient.fromJson(recipient))
+      recipients: (message["cimzettLista"] as List? ?? const [])
+          .whereType<Map>()
+          .map((Map recipient) => _parseOptional(recipient, Recipient.fromJson))
+          .whereType<Recipient>()
           .toList(),
-      attachments: (message["csatolmanyok"] as List)
-          .cast<Map>()
-          .map((Map attachment) => Attachment.fromJson(attachment))
+      attachments: (message["csatolmanyok"] as List? ?? const [])
+          .whereType<Map>()
+          .map((Map attachment) =>
+              _parseOptional(attachment, Attachment.fromJson))
+          .whereType<Attachment>()
           .toList(),
       replyId: message["elozoUzenetAzonosito"],
       conversationId: message["beszelgetesAzonosito"],
