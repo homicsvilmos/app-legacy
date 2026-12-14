@@ -1,5 +1,6 @@
 // ignore_for_file: use_build_context_synchronously
 import 'dart:convert';
+import '../models/mailbox.dart';
 import 'dart:math';
 
 import 'package:refilc/api/providers/user_provider.dart';
@@ -14,6 +15,28 @@ import 'package:provider/provider.dart';
 
 class MessageProvider with ChangeNotifier {
   late List<Message> _messages;
+  final _jobs = <String, Future<void>>{};
+  String? _owner;
+  bool _closed = false;
+  late final UserProvider _users;
+
+  void _switchUser() {
+    if (_owner == _users.id) return;
+    _owner = _users.id;
+    _messages = [];
+    _recipients = [];
+    notifyListeners();
+    restore();
+    restoreRecipients();
+  }
+
+  @override
+  void dispose() {
+    _closed = true;
+    _users.removeListener(_switchUser);
+    super.dispose();
+  }
+
   late List<SendRecipient> _recipients;
   late BuildContext _context;
 
@@ -24,9 +47,12 @@ class MessageProvider with ChangeNotifier {
     List<Message> initialMessages = const [],
     required BuildContext context,
   }) {
-    _messages = List.castFrom(initialMessages);
+    _messages = List<Message>.of(initialMessages);
     _recipients = [];
     _context = context;
+    _users = context.read<UserProvider>();
+    _owner = _users.id;
+    _users.addListener(_switchUser);
 
     if (_messages.isEmpty) restore();
     if (_recipients.isEmpty) restoreRecipients();
@@ -41,6 +67,7 @@ class MessageProvider with ChangeNotifier {
           await Provider.of<DatabaseProvider>(_context, listen: false)
               .userQuery
               .getMessages(userId: userId);
+      if (_closed || userId != _owner || _messages.isNotEmpty) return;
       _messages = dbMessages;
       notifyListeners();
     }
@@ -51,7 +78,16 @@ class MessageProvider with ChangeNotifier {
       Future.forEach(MessageType.values, (MessageType v) => fetch(type: v));
 
   // Fetches Messages from the Kreta API then stores them in the database
-  Future<void> fetch({MessageType type = MessageType.inbox}) async {
+  Future<void> fetch({MessageType type = MessageType.inbox}) {
+    final key = '$_owner/$type';
+    return _jobs.putIfAbsent(
+        key,
+        () => _fetch(type).whenComplete(() {
+              _jobs.remove(key);
+            }));
+  }
+
+  Future<void> _fetch(MessageType type) async {
     // Check Message Type
     if (type == MessageType.draft) return;
 
@@ -69,25 +105,18 @@ class MessageProvider with ChangeNotifier {
     String messageType =
         ["beerkezett", "elkuldott", "torolt"].elementAt(type.index);
 
-    // Get messages
-    List? messagesJson = await Provider.of<KretaClient>(_context, listen: false)
-        .getAPI(KretaAPI.messages(messageType));
-    if (messagesJson == null) throw "Cannot fetch Messages for User ${user.id}";
-
-    // Parse messages
-    List<Message> messages = [];
-    await Future.wait(List.generate(messagesJson.length, (index) {
-      return () async {
-        Map message = messagesJson.cast<Map>()[index];
-        Map? messageJson =
-            await Provider.of<KretaClient>(_context, listen: false)
-                .getAPI(KretaAPI.message(message["azonosito"].toString()));
-        if (messageJson != null) {
-          messages.add(Message.fromJson(messageJson, forceType: type));
-        }
-      }();
-    }));
-
+    final client = _context.read<KretaClient>();
+    if (await client.refreshLogin() != 'success')
+      throw StateError('Login required');
+    if (_closed || _owner != user.id) return;
+    final headers = {'authorization': 'Bearer ${user.accessToken}'};
+    final rows = await client.getAPI(KretaAPI.messages(messageType),
+        headers: {...headers}).timeout(const Duration(seconds: 20));
+    if (rows is! List) throw StateError('Mailbox unavailable');
+    if (_closed || _owner != user.id) return;
+    final messages = await loadMailbox(rows, type, _messages,
+        (id) => client.getAPI(KretaAPI.message(id), headers: {...headers}));
+    if (_closed || _owner != user.id) return;
     await store(messages, type);
   }
 
@@ -105,7 +134,7 @@ class MessageProvider with ChangeNotifier {
         .userStore
         .storeMessages(_messages, userId: userId);
 
-    notifyListeners();
+    if (!_closed) notifyListeners();
   }
 
   // restore recipients
@@ -118,6 +147,7 @@ class MessageProvider with ChangeNotifier {
           await Provider.of<DatabaseProvider>(_context, listen: false)
               .userQuery
               .getRecipients(userId: userId);
+      if (_closed || userId != _owner) return;
       _recipients = dbRecipients;
       notifyListeners();
     }
@@ -195,7 +225,7 @@ class MessageProvider with ChangeNotifier {
     //   print(recipients.first.json);
     // }
 
-    await storeRecipients(recipients, type);
+    if (!_closed && _owner == user.id) await storeRecipients(recipients, type);
   }
 
   // store recipients
