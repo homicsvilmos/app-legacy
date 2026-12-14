@@ -253,7 +253,18 @@ class KretaClient {
     }
   }
 
-  Future<String?> refreshLogin() async {
+  final _pending = <String, Future<String?>>{};
+  Future<String?> refreshLogin() {
+    final id = _user.id;
+    if (id == null) return Future<String?>.value();
+    return _pending.putIfAbsent(
+        id,
+        () => _refreshLogin().whenComplete(() {
+              _pending.remove(id);
+            }));
+  }
+
+  Future<String?> _refreshLogin() async {
     // if (_loginRefreshing) return null;
     // _loginRefreshing = true;
 
@@ -274,12 +285,18 @@ class KretaClient {
 
     refreshToken ??= loginUser.refreshToken;
 
-    print("REFRESH TOKEN BELOW");
-    print(refreshToken);
-
-    print(loginUser.accessTokenExpire);
-    print(DateTime.now().toIso8601String());
-
+    // A background check may already have rotated the session.
+    if (loginUser.accessTokenExpire.isBefore(DateTime.now())) {
+      final rows = await _database.userQuery.db
+          .query('users', where: 'id = ?', whereArgs: [loginUser.id]);
+      if (_user.id != loginUser.id || rows.isEmpty) return null;
+      final saved = User.fromMap(rows.first);
+      if (saved.accessTokenExpire.isAfter(loginUser.accessTokenExpire)) {
+        accessToken = loginUser.accessToken = saved.accessToken;
+        refreshToken = loginUser.refreshToken = saved.refreshToken;
+        loginUser.accessTokenExpire = saved.accessTokenExpire;
+      }
+    }
     if (!DateTime.now().isAfter(loginUser.accessTokenExpire)) {
       return 'success';
     }
@@ -292,8 +309,7 @@ class KretaClient {
             refreshToken: loginUser.refreshToken,
             instituteCode: loginUser.instituteCode,
           ));
-      print("REFRESH RESPONSE BELOW");
-      print(res);
+      if (loginUser.id != _user.id) return null;
       if (res != null) {
         if (res.containsKey("error")) {
           // remove user if refresh token expired
@@ -309,25 +325,23 @@ class KretaClient {
           }
         }
 
+        if (res["access_token"] is! String) return null;
         if (res.containsKey("access_token")) {
           accessToken = res["access_token"];
           loginUser.accessToken = res["access_token"];
           loginUser.accessTokenExpire =
               DateTime.now().add(Duration(seconds: (res["expires_in"] - 30)));
-          _database.store.storeUser(loginUser);
-          _user.refresh();
         }
         if (res.containsKey("refresh_token")) {
           refreshToken = res["refresh_token"];
           loginUser.refreshToken = res["refresh_token"];
-          _database.store.storeUser(loginUser);
-          _user.refresh();
         }
         if (res.containsKey("id_token")) {
           idToken = res["id_token"];
         }
         // _loginRefreshing = false;
-        print('successful refresh');
+        await _database.store.storeUser(loginUser);
+        _user.refresh();
 
         return 'success';
       } else {
