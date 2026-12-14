@@ -82,6 +82,7 @@ flutter:
   uses-material-design: true
 
   assets:
+    - assets/desktop/index.html
     - assets/icons/ic_splash.png
     - assets/icons/ic_rounded.png
     - assets/images/
