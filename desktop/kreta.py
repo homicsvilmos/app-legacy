@@ -50,6 +50,8 @@ def load():
         'Dolgozatok': base + 'BejelentettSzamonkeresek',
         'Hiányzások': base + 'Mulasztasok',
     }
+    partial = set()
+    deadline = time.monotonic() + 38
     def section(name):
         rows = []
         def add(*values):
@@ -58,16 +60,32 @@ def load():
         if not isinstance(items, list):
             raise ValueError()
         for x in items:
+            if not isinstance(x,dict):
+                partial.add(name)
+                continue
             subject = (x.get('Tantargy') or {}).get('Nev') or x.get('TantargyNeve')
             if name == 'Üzenetek':
-                key = str(int(x['azonosito']))
+                if not str(x.get('azonosito','')).isdecimal():
+                    partial.add(name)
+                    continue
+                key = str(x['azonosito'])
                 m = x.get('uzenet') or {}
-                if 'szoveg' not in m:
+                if not isinstance(m,dict):
+                    m = {}
+                if m.get('szoveg') is None:
                     if key not in session['messages']:
                         try:
-                            session['messages'][key] = request(MAIL+key)['uzenet']
-                        except (OSError, KeyError, TypeError, ValueError):
-                            m = dict(m, szoveg='A levél nem tölthető be.')
+                            if time.monotonic() > deadline:
+                                raise TimeoutError()
+                            detail = request(MAIL+key)['uzenet']
+                            if not isinstance(detail,dict):
+                                raise ValueError()
+                            session['messages'][key] = detail
+                        except (OSError, KeyError, TypeError, ValueError) as exc:
+                            if isinstance(exc,HTTPError) and exc.code == 401:
+                                raise
+                            partial.add(name)
+                            m = dict(m, szoveg='A levél nem tölthető be. Próbáld újra a frissítést.')
                     m = session['messages'].get(key, m)
                 add(m.get('kuldesDatum'), m.get('targy'), m.get('feladoNev'), m.get('szoveg'))
             elif name == 'Órarend':
@@ -92,7 +110,7 @@ def load():
                 errors.append(name)
             except (OSError, ValueError, KeyError, TypeError, AttributeError):
                 errors.append(name)
-    return dict(rows=sum(session['cache'].values(), []), errors=errors, time=now.isoformat())
+    return dict(rows=sum(session['cache'].values(), []), errors=sorted(set(errors) | partial), time=now.isoformat())
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -119,6 +137,9 @@ class Handler(BaseHTTPRequestHandler):
                 if not session.get('state') or not secrets.compare_digest(session['state'], q['state'][0]):
                     return self.reply(status=403)
                 session.pop('state')
+                if 'error' in q or 'code' not in q:
+                    session.clear()
+                    return self.reply('A KRÉTA nem engedélyezte a belépést. <a href="/">Újra</a>',400)
                 res = request(IDP+'token',dict(client_id=CLIENT,code=q['code'][0],
                     grant_type='authorization_code',code_verifier=session.pop('verifier'),
                     redirect_uri=ROOT+'/callback'))
@@ -130,6 +151,8 @@ class Handler(BaseHTTPRequestHandler):
                                key=secrets.token_urlsafe(32),cache={},messages={})
                 return self.reply(status=303,location=ROOT)
             if time.time() >= session.get('expires',0):
+                if 'token' in session:
+                    session.clear()
                 if url.path != '/':
                     return self.reply(status=401)
                 session.clear()
@@ -155,7 +178,7 @@ class Handler(BaseHTTPRequestHandler):
         except HTTPError as exc:
             if exc.code == 401:
                 session.clear()
-            return self.reply('KRÉTA hozzáférési hiba',401 if exc.code==401 else 502)
+            return self.reply('KRÉTA hozzáférési hiba. <a href="/">Újra</a>',401 if exc.code==401 else 502)
         except (KeyError, IndexError, TypeError, ValueError, OSError):
             return self.reply('Sikertelen kapcsolódás. <a href="/">Újra</a>',502)
 
