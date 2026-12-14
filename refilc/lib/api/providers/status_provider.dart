@@ -12,7 +12,8 @@ class StatusProvider extends ChangeNotifier {
   ConnectivityResult _networkType = ConnectivityResult.none;
   ConnectivityResult get networkType => _networkType;
 
-  StatusProvider() {
+  StatusProvider({bool background = false}) {
+    if (background) return;
     _handleNetworkChanges();
     _handleDNSFailure();
     Connectivity().checkConnectivity().then((value) => _networkType = value[0]);
@@ -42,7 +43,8 @@ class StatusProvider extends ChangeNotifier {
 
   void _handleDNSFailure() {
     try {
-      InternetAddress.lookup('firka.app').then((status) { // koszonjuk klima a hardcoded checket
+      InternetAddress.lookup('firka.app').then((status) {
+        // koszonjuk klima a hardcoded checket
         if (status.isEmpty) {
           if (!_stack.contains(Status.network)) {
             _stack.remove(Status.apiError);
